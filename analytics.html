@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Учёт личных финансов — аналитика расходов">
+  <title>Аналитика — Finance Tracker</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('ft_theme');
+        if (t !== 'dark' && t !== 'light') {
+          t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <a class="brand" href="index.html">
+        <span class="brand-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round">
+            <polygon points="12 3 21 9.5 17.5 20 6.5 20 3 9.5" />
+          </svg>
+        </span>
+        <h1>Finance Tracker</h1>
+      </a>
+      <div class="header-actions">
+        <button
+          type="button"
+          id="theme-toggle"
+          class="btn btn-theme"
+          aria-label="Включить тёмную тему"
+          aria-pressed="false"
+          title="Переключить тему"
+        >
+          <span class="theme-icon" aria-hidden="true">🌙</span>
+          <span class="theme-label">Тёмная</span>
+        </button>
+        <button
+          type="button"
+          id="settings-btn"
+          class="btn btn-icon"
+          aria-label="Открыть настройки"
+          title="Настройки"
+        >
+          <span aria-hidden="true">⚙</span>
+        </button>
+      </div>
+    </header>
+
+    <nav class="app-nav" aria-label="Разделы приложения">
+      <a class="nav-tab" href="index.html">Главная</a>
+      <a class="nav-tab" href="transactions.html">Транзакции</a>
+      <a class="nav-tab is-active" href="analytics.html" aria-current="page">Аналитика</a>
+    </nav>
+
+    <main class="app-main">
+      <!-- Аналитика расходов -->
+      <section id="analytics" class="card analytics-section" aria-labelledby="analytics-heading">
+        <div class="section-header">
+          <h2 id="analytics-heading" class="section-title">Аналитика расходов</h2>
+          <div class="period-control">
+            <label for="period-filter" class="sr-only">Период аналитики</label>
+            <select id="period-filter">
+              <option value="week">Неделя</option>
+              <option value="month" selected>Месяц</option>
+              <option value="year">Год</option>
+              <option value="all">Всё время</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="analytics-body">
+          <div id="expense-chart" class="chart-container" aria-label="Диаграмма расходов по категориям"></div>
+          <div class="top-categories-block">
+            <h3 class="subsection-title">Топ-5 категорий</h3>
+            <ul id="top-categories" class="top-categories-list"></ul>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Модальное окно настроек -->
+  <div
+    id="settings-modal"
+    class="modal-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="settings-modal-title"
+    hidden
+  >
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="settings-modal-title">Настройки</h2>
+        <button
+          type="button"
+          class="btn btn-icon modal-close"
+          data-close-modal="settings-modal"
+          aria-label="Закрыть настройки"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="settings-group">
+          <h3>Тема оформления</h3>
+          <div class="theme-switcher" role="group" aria-label="Выбор темы оформления">
+            <button type="button" class="theme-choice-btn" data-theme-choice="light">
+              <span aria-hidden="true">☀️</span> Светлая
+            </button>
+            <button type="button" class="theme-choice-btn" data-theme-choice="dark">
+              <span aria-hidden="true">🌙</span> Тёмная
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3>Категории расходов</h3>
+          <form id="add-expense-cat-form" class="cat-add-form">
+            <label for="new-expense-cat" class="sr-only">Новая категория расходов</label>
+            <input
+              type="text"
+              id="new-expense-cat"
+              maxlength="40"
+              placeholder="Название категории"
+              required
+            >
+            <button type="submit" class="btn btn-primary">Добавить</button>
+          </form>
+          <ul id="expense-cat-list" class="cat-list"></ul>
+        </div>
+
+        <div class="settings-group">
+          <h3>Категории доходов</h3>
+          <form id="add-income-cat-form" class="cat-add-form">
+            <label for="new-income-cat" class="sr-only">Новая категория доходов</label>
+            <input
+              type="text"
+              id="new-income-cat"
+              maxlength="40"
+              placeholder="Название категории"
+              required
+            >
+            <button type="submit" class="btn btn-primary">Добавить</button>
+          </form>
+          <ul id="income-cat-list" class="cat-list"></ul>
+        </div>
+
+        <div class="settings-group">
+          <h3>Резервное копирование и сброс</h3>
+          <div class="data-actions">
+            <button type="button" id="export-btn" class="btn btn-secondary">Экспорт в JSON</button>
+            <button type="button" id="import-btn" class="btn btn-secondary">Импорт из JSON</button>
+            <input type="file" id="import-file" accept=".json,application/json" hidden>
+            <button type="button" id="reset-btn" class="btn btn-danger">Сбросить все данные</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Универсальное модальное окно подтверждения -->
+  <div
+    id="confirm-modal"
+    class="modal-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="confirm-title"
+    aria-describedby="confirm-message"
+    hidden
+  >
+    <div class="modal-dialog modal-dialog-sm">
+      <div class="modal-header">
+        <h2 id="confirm-title">Подтверждение</h2>
+        <button
+          type="button"
+          class="btn btn-icon modal-close"
+          data-close-modal="confirm-modal"
+          aria-label="Закрыть диалог"
+        >
+          ✕
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-message" class="confirm-message"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="confirm-cancel" class="btn btn-secondary">Отмена</button>
+        <button type="button" id="confirm-ok" class="btn btn-danger">Подтвердить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Контейнер уведомлений -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
