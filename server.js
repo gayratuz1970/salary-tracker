@@ -18,6 +18,11 @@ const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 
 app.use(express.json({ limit: '2mb' }));
 
+app.use('/api', async (_req, _res, next) => {
+  await initDb();
+  next();
+});
+
 // Отдаём только клиентские файлы, без доступа к db.js / server.js / data/
 const PUBLIC_FILES = new Set([
   '/',
