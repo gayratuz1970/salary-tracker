@@ -2,13 +2,8 @@
   "version": 2,
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/api/(.*)",
       "destination": "/api/index.js"
     }
-  ],
-  "functions": {
-    "api/index.js": {
-      "includeFiles": "{index.html,transactions.html,analytics.html,styles.css,app.js}"
-    }
-  }
+  ]
 }

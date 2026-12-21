@@ -1,5 +1,6 @@
 require('dotenv/config');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { createClient } = require('@libsql/client');
 
@@ -18,7 +19,9 @@ const DEFAULT_CATEGORIES = {
   ]
 };
 
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'salary-tracker-data')
+  : path.join(__dirname, 'data');
 const LOCAL_DB_PATH = path.join(DATA_DIR, 'finance.db');
 const DEFAULT_LOCAL_URL = `file:${LOCAL_DB_PATH.replace(/\\/g, '/')}`;
 
