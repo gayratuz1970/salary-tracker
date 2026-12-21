@@ -19,8 +19,12 @@ const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 app.use(express.json({ limit: '2mb' }));
 
 app.use('/api', async (_req, _res, next) => {
-  await initDb();
-  next();
+  try {
+    await initDb();
+    next();
+  } catch (err) {
+    next(err);
+  }
 });
 
 // Отдаём только клиентские файлы, без доступа к db.js / server.js / data/
@@ -653,4 +657,6 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, startServer };
+app.startServer = startServer;
+
+module.exports = app;
