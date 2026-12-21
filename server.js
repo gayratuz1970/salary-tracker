@@ -27,19 +27,11 @@ app.use('/api', async (_req, _res, next) => {
   }
 });
 
-// Отдаём только клиентские файлы, без доступа к db.js / server.js / data/
-const PUBLIC_FILES = new Set([
-  '/',
-  '/index.html',
-  '/transactions.html',
-  '/analytics.html',
-  '/styles.css',
-  '/app.js'
-]);
+const PUBLIC_DIR = path.join(__dirname, 'public');
+app.use(express.static(PUBLIC_DIR));
 
-app.get(Array.from(PUBLIC_FILES), (req, res) => {
-  const file = req.path === '/' ? 'index.html' : req.path.slice(1);
-  res.sendFile(path.join(__dirname, file));
+app.get('/', (_req, res) => {
+  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
 });
 
 /* ================= Валидация ================= */
@@ -636,7 +628,11 @@ app.post('/api/reset', requireAuth, async (req, res) => {
 
 app.use((err, _req, res, _next) => {
   console.error(err);
-  res.status(500).json({ error: 'Внутренняя ошибка сервера' });
+  const message =
+    err && typeof err.message === 'string' && err.message.startsWith('База данных не настроена')
+      ? err.message
+      : 'Внутренняя ошибка сервера';
+  res.status(500).json({ error: message });
 });
 
 async function startServer() {

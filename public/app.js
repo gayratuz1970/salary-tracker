@@ -389,6 +389,8 @@ const App = (() => {
     updateAuthUI();
   }
 
+  let authInitError = '';
+
   function updateAuthUI() {
     const isAuthenticated = Boolean(state.user);
 
@@ -411,15 +413,20 @@ const App = (() => {
       const gate = ensureAuthGate();
       gate.hidden = false;
       setAuthMode(authMode);
+      if (authInitError && dom.authError) {
+        dom.authError.textContent = authInitError;
+      }
     }
   }
 
   async function loadAuthState() {
     try {
+      authInitError = '';
       const data = await apiRequest('/api/auth/me');
       state.user = data && data.user ? data.user : null;
     } catch (err) {
       console.error('Ошибка проверки авторизации:', err);
+      authInitError = err && err.message ? err.message : '';
       state.user = null;
     }
   }

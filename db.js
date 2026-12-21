@@ -1,8 +1,8 @@
 require('dotenv/config');
 const fs = require('node:fs');
-const os = require('node:os');
+const { createRequire } = require('node:module');
 const path = require('node:path');
-const { createClient } = require('@libsql/client');
+const { createClient: createWebClient } = require('@libsql/client/web');
 
 const DEFAULT_CATEGORIES = {
   income: ['Зарплата', 'Подработка', 'Премия', 'Подарки', 'Инвестиции', 'Прочее'],
@@ -19,24 +19,46 @@ const DEFAULT_CATEGORIES = {
   ]
 };
 
-const DATA_DIR = process.env.VERCEL
-  ? path.join(os.tmpdir(), 'salary-tracker-data')
-  : path.join(__dirname, 'data');
+const DATA_DIR = path.join(__dirname, 'data');
 const LOCAL_DB_PATH = path.join(DATA_DIR, 'finance.db');
 const DEFAULT_LOCAL_URL = `file:${LOCAL_DB_PATH.replace(/\\/g, '/')}`;
 
-const databaseUrl = process.env.TURSO_DATABASE_URL?.trim() || DEFAULT_LOCAL_URL;
+const configuredUrl = process.env.TURSO_DATABASE_URL?.trim() || '';
+const databaseUrl = configuredUrl || (process.env.VERCEL ? '' : DEFAULT_LOCAL_URL);
 const authToken = process.env.TURSO_AUTH_TOKEN?.trim() || undefined;
 const isLocalFile = databaseUrl.startsWith('file:');
 
-if (isLocalFile) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+let clientInstance = null;
+
+function getClient() {
+  if (clientInstance) return clientInstance;
+
+  if (!databaseUrl) {
+    throw new Error(
+      'База данных не настроена: добавьте TURSO_DATABASE_URL и TURSO_AUTH_TOKEN в Environment Variables проекта на Vercel.'
+    );
+  }
+
+  if (isLocalFile) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const dynamicRequire = createRequire(__filename);
+    const { createClient: createNodeClient } = dynamicRequire('@libsql/' + 'client');
+    clientInstance = createNodeClient({ url: databaseUrl, authToken });
+  } else {
+    clientInstance = createWebClient({ url: databaseUrl, authToken });
+  }
+
+  return clientInstance;
 }
 
-const db = createClient({
-  url: databaseUrl,
-  authToken
-});
+const db = {
+  execute(...args) {
+    return getClient().execute(...args);
+  },
+  transaction(...args) {
+    return getClient().transaction(...args);
+  }
+};
 
 async function runInTransaction(fn) {
   const tx = await db.transaction('write');
@@ -83,6 +105,7 @@ let initPromise = null;
 async function initDb() {
   if (!initPromise) {
     initPromise = (async () => {
+      getClient();
       if (isLocalFile) {
         await db.execute('PRAGMA journal_mode = WAL');
       }
