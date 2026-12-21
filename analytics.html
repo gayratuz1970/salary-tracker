@@ -30,6 +30,10 @@
         <h1>Finance Tracker</h1>
       </a>
       <div class="header-actions">
+        <div id="user-menu" class="user-menu" hidden>
+          <span id="user-name-label" class="user-name"></span>
+          <button type="button" id="logout-btn" class="btn btn-secondary btn-sm">Выйти</button>
+        </div>
         <button
           type="button"
           id="theme-toggle"
@@ -47,19 +51,20 @@
           class="btn btn-icon"
           aria-label="Открыть настройки"
           title="Настройки"
+          hidden
         >
           <span aria-hidden="true">⚙</span>
         </button>
       </div>
     </header>
 
-    <nav class="app-nav" aria-label="Разделы приложения">
+    <nav class="app-nav" aria-label="Разделы приложения" hidden>
       <a class="nav-tab" href="index.html">Главная</a>
       <a class="nav-tab" href="transactions.html">Транзакции</a>
       <a class="nav-tab is-active" href="analytics.html" aria-current="page">Аналитика</a>
     </nav>
 
-    <main class="app-main">
+    <main class="app-main" hidden>
       <!-- Аналитика расходов -->
       <section id="analytics" class="card analytics-section" aria-labelledby="analytics-heading">
         <div class="section-header">

@@ -40,6 +40,7 @@ const App = (() => {
 
   // Состояние приложения (единый источник истины)
   const state = {
+    user: null,
     transactions: [],
     categories: {
       income: [...DEFAULT_CATEGORIES.income],
@@ -67,6 +68,12 @@ const App = (() => {
   const dom = {};
 
   function cacheDom() {
+    dom.appShell = document.querySelector('.app-shell');
+    dom.appNav = document.querySelector('.app-nav');
+    dom.appMain = document.querySelector('.app-main');
+    dom.userMenu = document.getElementById('user-menu');
+    dom.userNameLabel = document.getElementById('user-name-label');
+    dom.logoutBtn = document.getElementById('logout-btn');
     dom.themeToggle = document.getElementById('theme-toggle');
     dom.themeChoiceBtns = document.querySelectorAll('.theme-choice-btn[data-theme-choice]');
     dom.settingsBtn = document.getElementById('settings-btn');
@@ -203,7 +210,219 @@ const App = (() => {
     }, 3500);
   }
 
-  /* ================= Хранилище (localStorage) ================= */
+  /* ================= API-клиент и хранилище ================= */
+
+  async function apiRequest(url, options = {}) {
+    const config = {
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.headers || {})
+      },
+      ...options
+    };
+
+    const response = await fetch(url, config);
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok) {
+      if (response.status === 401 && !url.startsWith('/api/auth/')) {
+        handleUnauthorized();
+      }
+      const msg = (data && data.error) || `Ошибка сервера (${response.status})`;
+      throw new Error(msg);
+    }
+
+    return data;
+  }
+
+  /* ================= Авторизация ================= */
+
+  let authMode = 'login';
+
+  function ensureAuthGate() {
+    if (dom.authGate) return dom.authGate;
+
+    const section = document.createElement('section');
+    section.id = 'auth-gate';
+    section.className = 'auth-gate';
+    section.setAttribute('aria-label', 'Авторизация');
+    section.innerHTML = `
+      <div class="card auth-card">
+        <div class="auth-header">
+          <h2 id="auth-title" class="auth-title">Вход в аккаунт</h2>
+          <p class="auth-subtitle">Войдите или зарегистрируйтесь, чтобы видеть свои финансы</p>
+        </div>
+        <div class="auth-tabs" role="tablist" aria-label="Режим авторизации">
+          <button type="button" class="auth-tab is-active" data-auth-mode="login" role="tab" aria-selected="true">Вход</button>
+          <button type="button" class="auth-tab" data-auth-mode="register" role="tab" aria-selected="false">Регистрация</button>
+        </div>
+        <form id="auth-form" class="auth-form" novalidate>
+          <div id="auth-name-group" class="form-group" hidden>
+            <label for="auth-name">Имя</label>
+            <input type="text" id="auth-name" maxlength="60" autocomplete="name" placeholder="Как к вам обращаться">
+          </div>
+          <div class="form-group">
+            <label for="auth-email">Email</label>
+            <input type="email" id="auth-email" maxlength="120" autocomplete="email" placeholder="you@example.com" required>
+          </div>
+          <div class="form-group">
+            <label for="auth-password">Пароль</label>
+            <input type="password" id="auth-password" minlength="6" maxlength="128" autocomplete="current-password" placeholder="Минимум 6 символов" required>
+          </div>
+          <div id="auth-error" class="auth-error" role="alert"></div>
+          <button type="submit" id="auth-submit" class="btn btn-primary auth-submit">Войти</button>
+        </form>
+      </div>
+    `;
+
+    dom.appShell.appendChild(section);
+    dom.authGate = section;
+    dom.authTitle = section.querySelector('#auth-title');
+    dom.authTabs = section.querySelectorAll('.auth-tab');
+    dom.authForm = section.querySelector('#auth-form');
+    dom.authNameGroup = section.querySelector('#auth-name-group');
+    dom.authName = section.querySelector('#auth-name');
+    dom.authEmail = section.querySelector('#auth-email');
+    dom.authPassword = section.querySelector('#auth-password');
+    dom.authError = section.querySelector('#auth-error');
+    dom.authSubmit = section.querySelector('#auth-submit');
+
+    dom.authTabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        setAuthMode(tab.dataset.authMode);
+      });
+    });
+
+    dom.authForm.addEventListener('submit', handleAuthSubmit);
+    return section;
+  }
+
+  function setAuthMode(mode) {
+    authMode = mode === 'register' ? 'register' : 'login';
+    if (!dom.authGate) return;
+
+    dom.authTabs.forEach((tab) => {
+      const active = tab.dataset.authMode === authMode;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+
+    const isRegister = authMode === 'register';
+    dom.authTitle.textContent = isRegister ? 'Регистрация' : 'Вход в аккаунт';
+    dom.authNameGroup.hidden = !isRegister;
+    dom.authName.required = isRegister;
+    dom.authPassword.setAttribute('autocomplete', isRegister ? 'new-password' : 'current-password');
+    dom.authSubmit.textContent = isRegister ? 'Создать аккаунт' : 'Войти';
+    dom.authError.textContent = '';
+  }
+
+  async function handleAuthSubmit(e) {
+    e.preventDefault();
+    dom.authError.textContent = '';
+
+    const email = dom.authEmail.value.trim();
+    const password = dom.authPassword.value;
+    const name = dom.authName.value.trim();
+
+    if (authMode === 'register' && !name) {
+      dom.authError.textContent = 'Введите имя';
+      dom.authName.focus();
+      return;
+    }
+    if (!email) {
+      dom.authError.textContent = 'Введите email';
+      dom.authEmail.focus();
+      return;
+    }
+    if (password.length < 6) {
+      dom.authError.textContent = 'Пароль должен содержать минимум 6 символов';
+      dom.authPassword.focus();
+      return;
+    }
+
+    dom.authSubmit.disabled = true;
+    try {
+      const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+      const payload = authMode === 'register' ? { name, email, password } : { email, password };
+      const data = await apiRequest(endpoint, {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+
+      state.user = data.user;
+      dom.authForm.reset();
+      updateAuthUI();
+      await loadUserData();
+      showToast(authMode === 'register' ? 'Аккаунт создан!' : 'Добро пожаловать!');
+    } catch (err) {
+      dom.authError.textContent = err.message || 'Ошибка авторизации';
+    } finally {
+      dom.authSubmit.disabled = false;
+    }
+  }
+
+  async function logoutUser() {
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST' });
+    } catch (err) {
+      console.error('Ошибка выхода:', err);
+    }
+    state.user = null;
+    state.transactions = [];
+    state.categories = {
+      income: [...DEFAULT_CATEGORIES.income],
+      expense: [...DEFAULT_CATEGORIES.expense]
+    };
+    updateAuthUI();
+    showToast('Вы вышли из аккаунта');
+  }
+
+  function handleUnauthorized() {
+    if (!state.user) return;
+    state.user = null;
+    state.transactions = [];
+    updateAuthUI();
+  }
+
+  function updateAuthUI() {
+    const isAuthenticated = Boolean(state.user);
+
+    if (dom.appNav) dom.appNav.hidden = !isAuthenticated;
+    if (dom.appMain) dom.appMain.hidden = !isAuthenticated;
+    if (dom.settingsBtn) dom.settingsBtn.hidden = !isAuthenticated;
+    if (dom.userMenu) dom.userMenu.hidden = !isAuthenticated;
+
+    if (isAuthenticated) {
+      if (dom.userNameLabel) {
+        dom.userNameLabel.textContent = state.user.name || state.user.email;
+      }
+      if (dom.authGate) {
+        dom.authGate.hidden = true;
+      }
+    } else {
+      if (activeModalId) {
+        closeModal(activeModalId);
+      }
+      const gate = ensureAuthGate();
+      gate.hidden = false;
+      setAuthMode(authMode);
+    }
+  }
+
+  async function loadAuthState() {
+    try {
+      const data = await apiRequest('/api/auth/me');
+      state.user = data && data.user ? data.user : null;
+    } catch (err) {
+      console.error('Ошибка проверки авторизации:', err);
+      state.user = null;
+    }
+  }
 
   function safeSetItem(key, value) {
     try {
@@ -211,69 +430,44 @@ const App = (() => {
       return true;
     } catch (err) {
       console.error('Ошибка записи в localStorage:', err);
-      showToast('Не удалось сохранить данные. Проверьте настройки браузера.', 'error');
       return false;
     }
   }
 
-  function saveTransactions() {
-    return safeSetItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(state.transactions));
-  }
-
-  function loadTransactions() {
+  async function loadTransactions() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEYS.TRANSACTIONS);
-      if (!raw) {
-        state.transactions = [];
-        return;
-      }
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) {
-        throw new Error('Некорректный формат массива транзакций');
-      }
-      state.transactions = parsed.filter(isValidTransactionObject);
+      const data = await apiRequest('/api/transactions');
+      state.transactions = Array.isArray(data.transactions)
+        ? data.transactions.filter(isValidTransactionObject)
+        : [];
     } catch (err) {
-      console.warn('Ошибка чтения транзакций из localStorage, сброс к пустому списку:', err);
+      console.error('Ошибка загрузки транзакций:', err);
       state.transactions = [];
-      showToast('Повреждённые данные транзакций сброшены к значениям по умолчанию.', 'error');
+      showToast('Не удалось загрузить транзакции с сервера.', 'error');
     }
   }
 
-  function saveCategories() {
-    return safeSetItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(state.categories));
-  }
-
-  function loadCategories() {
+  async function loadCategories() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEYS.CATEGORIES);
-      if (!raw) {
-        state.categories = {
-          income: [...DEFAULT_CATEGORIES.income],
-          expense: [...DEFAULT_CATEGORIES.expense]
-        };
-        saveCategories();
-        return;
-      }
-      const parsed = JSON.parse(raw);
+      const data = await apiRequest('/api/categories');
       if (
-        !parsed ||
-        typeof parsed !== 'object' ||
-        !Array.isArray(parsed.income) ||
-        !Array.isArray(parsed.expense)
+        data &&
+        data.categories &&
+        Array.isArray(data.categories.income) &&
+        Array.isArray(data.categories.expense)
       ) {
-        throw new Error('Некорректный формат категорий');
+        state.categories = {
+          income: data.categories.income,
+          expense: data.categories.expense
+        };
       }
-      state.categories = {
-        income: parsed.income.filter((c) => typeof c === 'string' && c.trim() !== ''),
-        expense: parsed.expense.filter((c) => typeof c === 'string' && c.trim() !== '')
-      };
     } catch (err) {
-      console.warn('Ошибка чтения категорий из localStorage, сброс к значениям по умолчанию:', err);
+      console.error('Ошибка загрузки категорий:', err);
       state.categories = {
         income: [...DEFAULT_CATEGORIES.income],
         expense: [...DEFAULT_CATEGORIES.expense]
       };
-      showToast('Повреждённые категории сброшены к значениям по умолчанию.', 'error');
+      showToast('Не удалось загрузить категории с сервера.', 'error');
     }
   }
 
@@ -355,38 +549,12 @@ const App = (() => {
 
   /* ================= Операции с транзакциями ================= */
 
-  function addTransaction(data) {
+  async function addTransaction(data) {
     const amount = validateAmount(data.amount);
     const { date } = validateDate(data.date);
     const category = validateCategory(data.category, data.type);
 
-    const tx = {
-      id: generateId(),
-      type: data.type === 'income' ? 'income' : 'expense',
-      amount,
-      category,
-      date,
-      comment: String(data.comment || '').trim().slice(0, 100),
-      createdAt: Date.now()
-    };
-
-    state.transactions.push(tx);
-    lastAddedId = tx.id;
-    saveTransactions();
-    renderAll();
-    return tx;
-  }
-
-  function updateTransaction(id, data) {
-    const index = state.transactions.findIndex((tx) => tx.id === id);
-    if (index === -1) return null;
-
-    const amount = validateAmount(data.amount);
-    const { date } = validateDate(data.date);
-    const category = validateCategory(data.category, data.type);
-
-    state.transactions[index] = {
-      ...state.transactions[index],
+    const payload = {
       type: data.type === 'income' ? 'income' : 'expense',
       amount,
       category,
@@ -394,17 +562,52 @@ const App = (() => {
       comment: String(data.comment || '').trim().slice(0, 100)
     };
 
-    saveTransactions();
+    const res = await apiRequest('/api/transactions', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+
+    const tx = res.transaction;
+    state.transactions.unshift(tx);
+    lastAddedId = tx.id;
+    renderAll();
+    return tx;
+  }
+
+  async function updateTransaction(id, data) {
+    const index = state.transactions.findIndex((tx) => tx.id === id);
+    if (index === -1) return null;
+
+    const amount = validateAmount(data.amount);
+    const { date } = validateDate(data.date);
+    const category = validateCategory(data.category, data.type);
+
+    const payload = {
+      type: data.type === 'income' ? 'income' : 'expense',
+      amount,
+      category,
+      date,
+      comment: String(data.comment || '').trim().slice(0, 100)
+    };
+
+    const res = await apiRequest(`/api/transactions/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+
+    state.transactions[index] = res.transaction;
     renderAll();
     return state.transactions[index];
   }
 
-  function deleteTransaction(id) {
+  async function deleteTransaction(id) {
+    await apiRequest(`/api/transactions/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
     state.transactions = state.transactions.filter((tx) => tx.id !== id);
     if (state.editMode === id) {
       resetFormMode();
     }
-    saveTransactions();
     renderAll();
   }
 
@@ -776,7 +979,7 @@ const App = (() => {
 
   /* ================= Управление категориями ================= */
 
-  function addCategory(type, rawName) {
+  async function addCategory(type, rawName) {
     const name = String(rawName || '').trim();
     if (!name) {
       showToast('Введите название категории', 'error');
@@ -790,16 +993,24 @@ const App = (() => {
       return false;
     }
 
-    list.push(name);
-    saveCategories();
-    renderCategorySettings();
-    renderCategorySelect(dom.txCategory, getSelectedFormType());
-    renderCategorySelect(dom.filterCategory, 'all');
-    showToast(`Категория «${name}» добавлена`, 'success');
-    return true;
+    try {
+      const res = await apiRequest('/api/categories', {
+        method: 'POST',
+        body: JSON.stringify({ type, name })
+      });
+      state.categories = res.categories;
+      renderCategorySettings();
+      renderCategorySelect(dom.txCategory, getSelectedFormType());
+      renderCategorySelect(dom.filterCategory, 'all');
+      showToast(`Категория «${name}» добавлена`, 'success');
+      return true;
+    } catch (err) {
+      showToast(err.message, 'error');
+      return false;
+    }
   }
 
-  function renameCategory(type, oldName, rawNewName) {
+  async function renameCategory(type, oldName, rawNewName) {
     const newName = String(rawNewName || '').trim();
     if (!newName) {
       showToast('Название категории не может быть пустым', 'error');
@@ -812,55 +1023,50 @@ const App = (() => {
       return true;
     }
 
-    const list = state.categories[type];
-    const duplicate = list.some(
-      (c) => c.toLowerCase() === newName.toLowerCase() && c !== oldName
-    );
-    if (duplicate) {
-      showToast('Категория с таким названием уже существует', 'error');
+    try {
+      const res = await apiRequest('/api/categories', {
+        method: 'PUT',
+        body: JSON.stringify({ type, oldName, newName })
+      });
+      state.categories = res.categories;
+      for (const tx of state.transactions) {
+        if (tx.type === type && tx.category === oldName) {
+          tx.category = newName;
+        }
+      }
+
+      if (state.filters.category === oldName) {
+        state.filters.category = newName;
+      }
+
+      renamingCategory = null;
+      renderCategorySettings();
+      renderCategorySelect(dom.txCategory, getSelectedFormType());
+      renderAll();
+      showToast('Категория переименована', 'success');
+      return true;
+    } catch (err) {
+      showToast(err.message, 'error');
       return false;
     }
-
-    const idx = list.indexOf(oldName);
-    if (idx === -1) return false;
-
-    list[idx] = newName;
-    for (const tx of state.transactions) {
-      if (tx.type === type && tx.category === oldName) {
-        tx.category = newName;
-      }
-    }
-
-    if (state.filters.category === oldName) {
-      state.filters.category = newName;
-    }
-
-    renamingCategory = null;
-    saveCategories();
-    saveTransactions();
-    renderCategorySettings();
-    renderCategorySelect(dom.txCategory, getSelectedFormType());
-    renderAll();
-    showToast('Категория переименована', 'success');
-    return true;
   }
 
-  function deleteCategory(type, name) {
-    const hasLinked = state.transactions.some(
-      (tx) => tx.type === type && tx.category === name
-    );
-    if (hasLinked) {
-      showToast('Нельзя удалить: есть связанные транзакции', 'error');
+  async function deleteCategory(type, name) {
+    try {
+      const res = await apiRequest('/api/categories', {
+        method: 'DELETE',
+        body: JSON.stringify({ type, name })
+      });
+      state.categories = res.categories;
+      renderCategorySettings();
+      renderCategorySelect(dom.txCategory, getSelectedFormType());
+      renderCategorySelect(dom.filterCategory, 'all');
+      showToast(`Категория «${name}» удалена`, 'success');
+      return true;
+    } catch (err) {
+      showToast(err.message, 'error');
       return false;
     }
-
-    state.categories[type] = state.categories[type].filter((c) => c !== name);
-    saveCategories();
-    renderCategorySettings();
-    renderCategorySelect(dom.txCategory, getSelectedFormType());
-    renderCategorySelect(dom.filterCategory, 'all');
-    showToast(`Категория «${name}» удалена`, 'success');
-    return true;
   }
 
   /* ================= Тема ================= */
@@ -1040,31 +1246,41 @@ const App = (() => {
           return;
         }
 
+        let nextTransactions;
+        let nextCategories;
+
         if (choice === true) {
           // Объединение данных
           const existingIds = new Set(state.transactions.map((tx) => tx.id));
+          nextTransactions = [...state.transactions];
           for (const tx of validTransactions) {
             if (!existingIds.has(tx.id)) {
-              state.transactions.push(tx);
+              nextTransactions.push(tx);
             }
           }
-          state.categories.income = Array.from(
-            new Set([...state.categories.income, ...validIncomeCats])
-          );
-          state.categories.expense = Array.from(
-            new Set([...state.categories.expense, ...validExpenseCats])
-          );
+          nextCategories = {
+            income: Array.from(new Set([...state.categories.income, ...validIncomeCats])),
+            expense: Array.from(new Set([...state.categories.expense, ...validExpenseCats]))
+          };
         } else {
           // Полная замена
-          state.transactions = validTransactions;
-          state.categories = {
+          nextTransactions = validTransactions;
+          nextCategories = {
             income: validIncomeCats.length ? validIncomeCats : [...DEFAULT_CATEGORIES.income],
             expense: validExpenseCats.length ? validExpenseCats : [...DEFAULT_CATEGORIES.expense]
           };
         }
 
-        saveCategories();
-        saveTransactions();
+        const res = await apiRequest('/api/import', {
+          method: 'POST',
+          body: JSON.stringify({
+            categories: nextCategories,
+            transactions: nextTransactions
+          })
+        });
+
+        state.categories = res.categories;
+        state.transactions = res.transactions;
         renderCategorySettings();
         renderCategorySelect(dom.txCategory, getSelectedFormType());
         renderAll();
@@ -1099,11 +1315,13 @@ const App = (() => {
     if (second !== true) return;
 
     try {
+      await apiRequest('/api/reset', { method: 'POST' });
       Object.values(STORAGE_KEYS).forEach((key) => localStorage.removeItem(key));
+      location.reload();
     } catch (err) {
-      console.error('Ошибка очистки localStorage:', err);
+      console.error('Ошибка сброса данных:', err);
+      showToast(err.message || 'Не удалось сбросить данные', 'error');
     }
-    location.reload();
   }
 
   /* ================= Работа с формой ================= */
@@ -1211,7 +1429,7 @@ const App = (() => {
 
       dom.txDate.addEventListener('change', checkFutureDateWarning);
 
-      dom.txForm.addEventListener('submit', (e) => {
+      dom.txForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         clearFormMessages();
 
@@ -1254,15 +1472,19 @@ const App = (() => {
           comment
         };
 
-        if (state.editMode) {
-          updateTransaction(state.editMode, payload);
-          showToast('Транзакция обновлена', 'success');
-        } else {
-          addTransaction(payload);
-          showToast('Транзакция добавлена', 'success');
-        }
+        try {
+          if (state.editMode) {
+            await updateTransaction(state.editMode, payload);
+            showToast('Транзакция обновлена', 'success');
+          } else {
+            await addTransaction(payload);
+            showToast('Транзакция добавлена', 'success');
+          }
 
-        resetFormMode();
+          resetFormMode();
+        } catch (err) {
+          showToast(err.message || 'Не удалось сохранить транзакцию', 'error');
+        }
       });
 
       dom.txCancelEdit.addEventListener('click', resetFormMode);
@@ -1285,8 +1507,12 @@ const App = (() => {
             'Удалить транзакцию?'
           );
           if (confirmed === true) {
-            deleteTransaction(id);
-            showToast('Транзакция удалена');
+            try {
+              await deleteTransaction(id);
+              showToast('Транзакция удалена');
+            } catch (err) {
+              showToast(err.message || 'Не удалось удалить транзакцию', 'error');
+            }
           }
         }
       });
@@ -1334,23 +1560,23 @@ const App = (() => {
     }
 
     // Добавление категорий в настройках
-    dom.addExpenseCatForm.addEventListener('submit', (e) => {
+    dom.addExpenseCatForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (addCategory('expense', dom.newExpenseCat.value)) {
+      if (await addCategory('expense', dom.newExpenseCat.value)) {
         dom.newExpenseCat.value = '';
       }
     });
 
-    dom.addIncomeCatForm.addEventListener('submit', (e) => {
+    dom.addIncomeCatForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (addCategory('income', dom.newIncomeCat.value)) {
+      if (await addCategory('income', dom.newIncomeCat.value)) {
         dom.newIncomeCat.value = '';
       }
     });
 
     // Делегирование переименования и удаления категорий
     [dom.expenseCatList, dom.incomeCatList].forEach((listEl) => {
-      listEl.addEventListener('click', (e) => {
+      listEl.addEventListener('click', async (e) => {
         const item = e.target.closest('.cat-item');
         if (!item) return;
         const { type, name } = item.dataset;
@@ -1366,19 +1592,19 @@ const App = (() => {
         } else if (e.target.closest('.cat-save-rename')) {
           const input = item.querySelector('.cat-rename-input');
           if (input) {
-            renameCategory(type, name, input.value);
+            await renameCategory(type, name, input.value);
           }
         } else if (e.target.closest('.cat-delete-btn')) {
-          deleteCategory(type, name);
+          await deleteCategory(type, name);
         }
       });
 
-      listEl.addEventListener('keydown', (e) => {
+      listEl.addEventListener('keydown', async (e) => {
         if (e.key === 'Enter' && e.target.classList.contains('cat-rename-input')) {
           e.preventDefault();
           const item = e.target.closest('.cat-item');
           if (item) {
-            renameCategory(item.dataset.type, item.dataset.name, e.target.value);
+            await renameCategory(item.dataset.type, item.dataset.name, e.target.value);
           }
         } else if (e.key === 'Escape' && e.target.classList.contains('cat-rename-input')) {
           e.stopPropagation();
@@ -1396,6 +1622,10 @@ const App = (() => {
       if (file) importData(file);
     });
     dom.resetBtn.addEventListener('click', resetData);
+
+    if (dom.logoutBtn) {
+      dom.logoutBtn.addEventListener('click', logoutUser);
+    }
 
     // Модальное окно подтверждения
     dom.confirmOk.addEventListener('click', () => resolveConfirm(true));
@@ -1445,16 +1675,12 @@ const App = (() => {
 
   /* ================= Инициализация ================= */
 
-  function init() {
-    cacheDom();
-    loadTheme();
-    applyTheme();
-    loadCategories();
-    loadTransactions();
-    loadPeriod();
+  async function loadUserData() {
+    await Promise.all([loadCategories(), loadTransactions()]);
 
     if (dom.txCategory) {
-      renderCategorySelect(dom.txCategory, 'expense');
+      const currentType = document.querySelector('input[name="tx-type"]:checked')?.value || 'expense';
+      renderCategorySelect(dom.txCategory, currentType);
     }
     if (dom.filterCategory) {
       renderCategorySelect(dom.filterCategory, 'all');
@@ -1465,13 +1691,27 @@ const App = (() => {
 
     setPeriodFilter(state.filters.period);
     renderTransactionList();
-    attachEventListeners();
 
     if (dom.txForm) {
       const editId = new URLSearchParams(window.location.search).get('edit');
       if (editId) {
         startEditTransaction(editId);
       }
+    }
+  }
+
+  async function init() {
+    cacheDom();
+    loadTheme();
+    applyTheme();
+    loadPeriod();
+    attachEventListeners();
+
+    await loadAuthState();
+    updateAuthUI();
+
+    if (state.user) {
+      await loadUserData();
     }
   }
 
